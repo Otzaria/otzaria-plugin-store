@@ -102,7 +102,7 @@ export class StoreController {
     this.hideInstalled = true;
 
     /**
-     * הלשונית הפתוחה. "הרחבות לאוצריא" היא ברירת המחדל, כמו באתר. חלה רק
+     * הלשונית הפתוחה. "תוספים" היא ברירת המחדל, כמו באתר. חלה רק
      * כשהקטלוג נושא סימוני אמון — ראו `hasTrustMarks`.
      */
     this.section = StoreSection.verified;

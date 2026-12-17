@@ -50,7 +50,7 @@ export const sectionOf = (plugin) =>
 
 /**
  * אתר או מראה ישנים אינם נושאים `isVerified` כלל, ואז אין לשוניות ואין
- * נקודות — אחרת כל החנות הייתה נופלת ל"תוספים עצמאיים".
+ * נקודות — אחרת כל החנות הייתה נופלת ל"הרחבות".
  */
 export const hasTrustMarks = (plugins) =>
   plugins.some((plugin) => plugin.trustMarksKnown);

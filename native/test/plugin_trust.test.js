@@ -1,4 +1,4 @@
-// "הרחבות לאוצריא" ו"תוספים עצמאיים", וקובץ ה-`.otztrust` שליד כל ארכיון.
+// "תוספים" ו"הרחבות", וקובץ ה-`.otztrust` שליד כל ארכיון.
 //
 // המחשב המנותק אינו מדבר עם האתר לעולם, ולכן מה שאוצריא תדע שם על אימות
 // התוסף הוא רק מה שהחנות הזו מניחה ליד הארכיון שהיא מוסרת לה. הבדיקות
@@ -716,7 +716,7 @@ describe('StoreController — הלשוניות', () => {
     assert.equal(c.otherSectionUpdatableCount, 0);
   });
 
-  it('"הרחבות לאוצריא" פתוחה כברירת מחדל ומסננת', async () => {
+  it('"תוספים" פתוחה כברירת מחדל ומסננת', async () => {
     const c = await controllerWith([
       plugin('v', {isVerified: true, aiTorahContent: true}),
       plugin('ai', {aiTorahContent: true}),
@@ -775,13 +775,13 @@ describe('StoreController — הלשוניות', () => {
 
 describe('הנוסח שהוחלט בפורום', () => {
   it('זהה מילה במילה לאתר ולאוצריא', () => {
-    assert.equal(S.trust.sectionVerifiedTitle, 'הרחבות לאוצריא');
+    assert.equal(S.trust.sectionVerifiedTitle, 'תוספים');
     assert.equal(S.trust.sectionVerifiedSubtitle,
                  'תוספים שצוות אוצריא בדק ואישר.');
-    assert.equal(S.trust.sectionIndependentTitle, 'תוספים עצמאיים');
+    assert.equal(S.trust.sectionIndependentTitle, 'הרחבות');
     assert.equal(S.trust.independentPluginsNotice,
-        'תוספים אלה אינם חלק מאוצריא: הם פותחו בידי מפתחים עצמאיים, ' +
-        'והאחריות עליהם מוטלת על מפתחיהם. התקנת תוספים רבים עלולה לפגוע ' +
+        'הרחבות אלה אינן חלק מאוצריא: הן פותחו בידי מפתחים עצמאיים, ' +
+        'והאחריות עליהן מוטלת על מפתחיהן. התקנת הרחבות רבות עלולה לפגוע ' +
         'בנוחות השימוש — התקינו רק את מה שאתם צריכים.');
     assert.equal(S.trust.verifiedLabel, 'אומת ואושר על ידי אוצריא');
     assert.equal(S.trust.aiTorahLabel,
