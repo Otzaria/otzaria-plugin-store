@@ -275,14 +275,15 @@ export class PluginMirrorStore {
 
   /**
    * מיישר את ה-`.otztrust` שליד כל ארכיון שבמראה לאסימון שבקטלוג: כותב,
-   * מעדכן או מוחק. קובץ נעול מדולג ומתיישר בסנכרון הבא.
+   * מעדכן או מוחק. האסימון קשור לגרסה ולבתים של ארכיון אחד, ולכן רק הארכיון
+   * שמתאים לו מקבל קובץ. קובץ נעול מדולג ומתיישר בסנכרון הבא.
    */
   async syncTrustSidecars(plugin) {
-    for (const file of plugin.localFiles.values()) {
+    for (const [version, file] of plugin.localFiles) {
       if (!await this.hasAsset(file.relativePath)) continue;
       try {
         await syncTrustSidecar(this.fs, this.absolutePath(file.relativePath),
-                               plugin.trustToken);
+                               plugin.trustToken, {version});
       } catch {
         continue;
       }

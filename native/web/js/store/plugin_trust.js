@@ -5,7 +5,10 @@
 // האתר הוא מקור האמת היחיד ל-`isVerified` ול-`aiTorahContent`, וחותם
 // עליהם אסימון (`trustToken`). מחשב מנותק לומד מה אומת **רק** מהקובץ
 // `<archive>.otztrust` שליד הארכיון, ואוצריא מאמתת את החתימה בהתקנה.
-// כאן אין אימות קריפטוגרפי — רק לא כותבים זבל לקובץ.
+// כאן אין אימות חתימה. האסימון קשור לארכיון אחד (גרסה ו-SHA-256), והקובץ
+// נכתב רק כשהוא תואם לבתים ששמורים בפועל.
+
+import {sha256OfFile} from '../util/sha256.js';
 
 export const TRUST_SIDECAR_EXT = '.otztrust';
 export const MAX_TRUST_TOKEN_LENGTH = 1024;
@@ -52,14 +55,49 @@ export const sectionOf = (plugin) =>
 export const hasTrustMarks = (plugins) =>
   plugins.some((plugin) => plugin.trustMarksKnown);
 
+/** תוכן האסימון (JSON ב-base64url, בלי חתימה), או `null` כשאינו קריא. */
+export function decodeTrustPayload(token) {
+  if (typeof token !== 'string') return null;
+  const payload = token.split('.')[0];
+  if (!/^[A-Za-z0-9_-]+$/.test(payload)) return null;
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+    const json = new TextDecoder('utf-8', {fatal: true}).decode(
+        Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+    const decoded = JSON.parse(json);
+    return decoded !== null && typeof decoded === 'object' &&
+        !Array.isArray(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * מיישר את הקובץ שליד [archivePath] ל-[token]: כותב, מעדכן, או מוחק כשאין
- * אסימון. קובץ זהה אינו נכתב מחדש. מחזיר `true` כשהדיסק השתנה.
+ * מיישר את הקובץ שליד [archivePath] ל-[token]: כותב, מעדכן, או מוחק.
+ * האסימון קשור לארכיון אחד, ולכן הקובץ נכתב **רק** כשהאסימון הוא v2 וגם
+ * הגרסה וה-SHA-256 שבו שווים ל-[version] ולבתים שעל הדיסק. אחרת — אין
+ * קובץ, וקובץ ישן נמחק. קובץ זהה אינו נכתב מחדש. מחזיר `true` כשהדיסק
+ * השתנה.
+ *
+ * הגיבוב (יקר) נעשה רק כשהאסימון v2 והגרסה שלו תואמת.
  */
-export async function syncTrustSidecar(fs, archivePath, token) {
+export async function syncTrustSidecar(fs, archivePath, token, {version}) {
   const path = trustSidecarPath(archivePath);
+  const payload = decodeTrustPayload(token);
+  let valid = payload !== null && payload.v === 2 &&
+      payload.version === version && typeof payload.sha256 === 'string';
+  if (valid) {
+    try {
+      valid = await fs.fileExists(archivePath) &&
+          payload.sha256 === await sha256OfFile(fs, archivePath);
+    } catch {
+      valid = false;
+    }
+  }
+
   const exists = await fs.fileExists(path);
-  if (token === null) {
+  if (!valid) {
     if (!exists) return false;
     await fs.remove(path);
     return true;

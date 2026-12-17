@@ -6,6 +6,7 @@
 // ושמראה מאתר ישן נראית ומתנהגת בדיוק כמו קודם.
 
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {describe, it} from 'node:test';
 
 import {StoreController} from '../web/js/controller.js';
@@ -27,8 +28,22 @@ import {
 } from '../web/js/store/plugin_trust.js';
 import {S} from '../web/js/strings.js';
 
-const TOKEN_A = 'eyJ2IjoxLCJ1aWQiOiJhIn0.c2lnbmF0dXJlLUE';
-const TOKEN_B = 'eyJ2IjoxLCJ1aWQiOiJiIn0.c2lnbmF0dXJlLUI';
+const sha256Hex = (text) =>
+    createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
+
+/** אסימון בצורת האתר: `<payload base64url>.<חתימה>`. החתימה אינה נבדקת כאן. */
+const makeToken = (payload, signature = 'c2ln') =>
+    `${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${signature}`;
+
+/** תוכן כל הארכיונים בבדיקות, ומה שהאסימונים החוקיים קשורים אליו. */
+const ARCHIVE_BYTES = 'zip';
+const tokenFor = ({version = '3.0.0', sha256 = sha256Hex(ARCHIVE_BYTES),
+                   v = 2, signature} = {}) =>
+    makeToken({v, uid: 'p', version, sha256, isVerified: true,
+               aiTorahContent: false, iat: 1765900000}, signature);
+
+const TOKEN_A = tokenFor({signature: 'c2lnbmF0dXJlLUE'});
+const TOKEN_B = tokenFor({signature: 'c2lnbmF0dXJlLUI'});
 
 const PATHS = Object.freeze({
   dataDir: 'C:\\Data',
@@ -53,6 +68,12 @@ function memoryFs(seed = {}) {
     },
     text(path) {
       return files.get(key(path))?.text;
+    },
+    async readBase64(path, offset, length) {
+      const entry = files.get(key(path));
+      if (entry === undefined) throw new Error(`אין קובץ ${path}`);
+      return Buffer.from(entry.text, 'utf8')
+          .subarray(offset, offset + length).toString('base64');
     },
     async readText(path) {
       const entry = files.get(key(path));
@@ -151,7 +172,7 @@ function fakeClient(fs, remote) {
     async downloadAsset(url, destPathNoExt, preferredExt = '') {
       this.downloads++;
       const path = `${destPathNoExt}${preferredExt}`;
-      await fs.writeText(path, 'בייטים');
+      await fs.writeText(path, ARCHIVE_BYTES);
       return {path, ext: preferredExt, size: 6, originalName: null};
     },
   };
@@ -255,19 +276,179 @@ describe('סדר העדיפות של הנקודות והלשוניות', () => {
 
 describe('syncTrustSidecar', () => {
   it('כותב, אינו כותב שוב קובץ זהה, מעדכן ומוחק', async () => {
-    const fs = memoryFs({[ARCHIVE]: 'zip'});
-    assert.equal(await syncTrustSidecar(fs, ARCHIVE, TOKEN_A), true);
+    const fs = memoryFs({[ARCHIVE]: ARCHIVE_BYTES});
+    const v3 = {version: '3.0.0'};
+    assert.equal(await syncTrustSidecar(fs, ARCHIVE, TOKEN_A, v3), true);
     assert.equal(fs.text(SIDECAR), TOKEN_A);
 
-    assert.equal(await syncTrustSidecar(fs, ARCHIVE, TOKEN_A), false);
+    assert.equal(await syncTrustSidecar(fs, ARCHIVE, TOKEN_A, v3), false);
     assert.equal(fs.writes.length, 1);
 
-    assert.equal(await syncTrustSidecar(fs, ARCHIVE, TOKEN_B), true);
+    assert.equal(await syncTrustSidecar(fs, ARCHIVE, TOKEN_B, v3), true);
     assert.equal(fs.text(SIDECAR), TOKEN_B);
 
-    assert.equal(await syncTrustSidecar(fs, ARCHIVE, null), true);
+    assert.equal(await syncTrustSidecar(fs, ARCHIVE, null, v3), true);
     assert.equal(fs.has(SIDECAR), false);
-    assert.equal(await syncTrustSidecar(fs, ARCHIVE, null), false);
+    assert.equal(await syncTrustSidecar(fs, ARCHIVE, null, v3), false);
+  });
+});
+
+// ── אסימון v2 קשור לארכיון אחד ──────────────────────────────────────────────
+
+/** הווקטור המשותף עם אוצריא והאתר. תוכן הארכיון: שורה עם `\n` אמיתי בסוף. */
+const VECTOR = Object.freeze({
+  archive: 'otzaria trust vector archive v2\n',
+  sha256: '232ab389e58342b612da22a14ff53f30bcc2c21da9bb7dd13f42c9174f222787',
+  version: '1.2.0',
+  token: 'eyJ2IjoyLCJ1aWQiOiJjb20uZXhhbXBsZS52ZWN0b3IiLCJ2ZXJzaW9uIjoiMS4yLjAiLCJzaGEyNTYiOiIyMzJhYjM4OWU1ODM0MmI2MTJkYTIyYTE0ZmY1M2YzMGJjYzJjMjFkYTliYjdkZDEzZjQyYzkxNzRmMjIyNzg3IiwiaXNWZXJpZmllZCI6dHJ1ZSwiYWlUb3JhaENvbnRlbnQiOmZhbHNlLCJpYXQiOjE3NjU5MDAwMDB9.BhI_ZIgrkefdKTS66T1Xt2a5NwkXWuhV6-aHp1YX4ZqSy-0mRsc5C9UYaNsBfksDbiEUlNAG5_nERuGA2DdaAw',
+});
+
+describe('syncTrustSidecar — האסימון קשור לארכיון', () => {
+  const ARCH = 'C:\\Data\\plugins\\v\\plugin-1.2.0.otzplugin';
+  const SIDE = `${ARCH}.otztrust`;
+  const vectorPayload = {
+    v: 2, uid: 'com.example.vector', version: VECTOR.version,
+    sha256: VECTOR.sha256, isVerified: true, aiTorahContent: false,
+    iat: 1765900000,
+  };
+  const sync = (fs, token, version = VECTOR.version) =>
+      syncTrustSidecar(fs, ARCH, token, {version});
+
+  it('הווקטור עצמו תואם לבתים שלו', () => {
+    assert.equal(sha256Hex(VECTOR.archive), VECTOR.sha256);
+    assert.equal(
+        Buffer.from(VECTOR.token.split('.')[0], 'base64url').toString(),
+        JSON.stringify(vectorPayload));
+  });
+
+  it('גרסה ו-sha תואמים — הקובץ נכתב', async () => {
+    const fs = memoryFs({[ARCH]: VECTOR.archive});
+    assert.equal(await sync(fs, VECTOR.token), true);
+    assert.equal(fs.text(SIDE), VECTOR.token);
+    assert.equal(await sync(fs, VECTOR.token), false, 'זהה — לא נכתב שוב');
+  });
+
+  const mustWriteNothing = (name, token, {version = VECTOR.version,
+                                          archive = VECTOR.archive} = {}) => {
+    it(`${name} — אין קובץ`, async () => {
+      const fs = memoryFs({[ARCH]: archive});
+      assert.equal(await sync(fs, token, version), false);
+      assert.equal(fs.has(SIDE), false);
+      assert.deepEqual(fs.writes, []);
+    });
+    it(`${name} — קובץ ישן נמחק`, async () => {
+      const fs = memoryFs({[ARCH]: archive, [SIDE]: VECTOR.token});
+      assert.equal(await sync(fs, token, version), true);
+      assert.equal(fs.has(SIDE), false);
+      assert.equal(fs.has(ARCH), true, 'הארכיון עצמו נשאר');
+    });
+  };
+
+  mustWriteNothing('הגרסה של הארכיון שונה מזו שבאסימון', VECTOR.token,
+                   {version: '1.1.0'});
+  mustWriteNothing('הבתים שעל הדיסק שונים מה-sha שבאסימון', VECTOR.token,
+                   {archive: `${VECTOR.archive}x`});
+  mustWriteNothing('sha באותיות גדולות אינו שווה ל-hex קטן',
+      makeToken({...vectorPayload, sha256: VECTOR.sha256.toUpperCase()}));
+  mustWriteNothing('אסימון v1 עם אותם גרסה ו-sha',
+      makeToken({...vectorPayload, v: 1}));
+  mustWriteNothing('v כמחרוזת', makeToken({...vectorPayload, v: '2'}));
+  mustWriteNothing('אסימון בלי sha', makeToken({
+    v: 2, version: VECTOR.version,
+  }));
+  mustWriteNothing('אסימון בלי אסימון', null);
+  mustWriteNothing('זבל', 'garbage');
+  mustWriteNothing('נקודה בלבד', '.');
+  mustWriteNothing('תווים לא חוקיים', '@@@.sig');
+  mustWriteNothing('base64 שאינו JSON', 'bm90IGpzb24.c2ln');
+  mustWriteNothing('JSON שאינו אובייקט',
+                   `${Buffer.from('[2]').toString('base64url')}.c2ln`);
+  mustWriteNothing('UTF-8 פגום',
+                   `${Buffer.from([0xff, 0xfe, 0x7b]).toString('base64url')}.c`);
+
+  it('ארכיון שחסר מהדיסק — אין קובץ', async () => {
+    const fs = memoryFs({[SIDE]: VECTOR.token});
+    assert.equal(await sync(fs, VECTOR.token), true);
+    assert.equal(fs.has(SIDE), false);
+  });
+
+  it('קריאת הארכיון נכשלת — אין קובץ, והישן נמחק', async () => {
+    const fs = memoryFs({[ARCH]: VECTOR.archive, [SIDE]: VECTOR.token});
+    fs.readBase64 = async () => {
+      throw new Error('נעול');
+    };
+    await sync(fs, VECTOR.token);
+    assert.equal(fs.has(SIDE), false);
+  });
+
+  it('גרסה שאינה זו שבאסימון אינה גורמת לגיבוב', async () => {
+    const fs = memoryFs({[ARCH]: VECTOR.archive});
+    fs.readBase64 = async () => {
+      throw new Error('לא אמור להיקרא');
+    };
+    assert.equal(await sync(fs, VECTOR.token, '9.9.9'), false);
+  });
+});
+
+describe('אסימון אינו עובר בין גרסאות', () => {
+  const v3 = 'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin';
+  const v2 = 'C:\\Data\\plugins\\p\\plugin-2.0.0.otzplugin';
+
+  it('המראה: רק הארכיון של הגרסה שבאסימון מקבל קובץ, גם כשהבתים זהים',
+      async () => {
+    const fs = memoryFs({
+      [v3]: ARCHIVE_BYTES, [v2]: ARCHIVE_BYTES,
+      [`${v2}.otztrust`]: TOKEN_A,
+    });
+    const store = new PluginMirrorStore(PATHS, fs);
+    const plugin = new StorePlugin({
+      id: 'p', trustToken: TOKEN_A, trustMarksKnown: true,
+      localFiles: new Map(['3.0.0', '2.0.0'].map((v) => [v, new PluginLocalFile({
+        relativePath: `p/plugin-${v}.otzplugin`, fileName: 'x',
+        ext: '.otzplugin', size: 1,
+      })])),
+    });
+    await store.syncTrustSidecars(plugin);
+    assert.equal(fs.text(`${v3}.otztrust`), TOKEN_A);
+    assert.equal(fs.has(`${v2}.otztrust`), false, 'ישן שהועתק נמחק');
+  });
+
+  it('המראה: אסימון שה-sha שלו אינו של הקובץ שירד אינו נכתב', async () => {
+    const fs = memoryFs({[v3]: ARCHIVE_BYTES});
+    const store = new PluginMirrorStore(PATHS, fs);
+    const plugin = new StorePlugin({
+      id: 'p', trustMarksKnown: true,
+      trustToken: tokenFor({sha256: sha256Hex('אחר')}),
+      localFiles: new Map([['3.0.0', new PluginLocalFile({
+        relativePath: 'p/plugin-3.0.0.otzplugin', fileName: 'x',
+        ext: '.otzplugin', size: 1,
+      })]]),
+    });
+    await store.syncTrustSidecars(plugin);
+    assert.equal(fs.has(`${v3}.otztrust`), false);
+  });
+
+  it('ההתקנה: ארכיון 2.0.0 אינו מקבל אסימון שקשור ל-3.0.0', async () => {
+    const fs = memoryFs({[v2]: ARCHIVE_BYTES, [`${v2}.otztrust`]: TOKEN_A});
+    const manager = new PluginsManager({
+      paths: PATHS, fs,
+      net: {get: async () => {
+        throw new Error('אין רשת');
+      }},
+      sys: {openUrl: async () => {}, launch: async () => true},
+      env: {}, otzariaLaunchPath: async () => null,
+    });
+    const plugin = new StorePlugin({
+      id: 'p', name: 'תוסף', version: '2.0.0', trustMarksKnown: true,
+      trustToken: TOKEN_A, // קשור ל-3.0.0
+      localFiles: new Map([['2.0.0', new PluginLocalFile({
+        relativePath: 'p/plugin-2.0.0.otzplugin', fileName: 'x',
+        ext: '.otzplugin', size: 3,
+      })]]),
+    });
+    const result = await manager.install(plugin, null);
+    assert.equal(result.success, true, result.error);
+    assert.equal(fs.has(`${v2}.otztrust`), false);
   });
 });
 
@@ -285,9 +466,9 @@ describe('PluginMirrorStore — הקובץ נוסע עם הארכיון', () => 
   it('הגיזום שומר את הקובץ של ארכיון שנשאר ומוחק את של ארכיון שנגרע',
       async () => {
     const fs = memoryFs({
-      'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin': 'zip',
+      'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin': ARCHIVE_BYTES,
       'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin.otztrust': TOKEN_A,
-      'C:\\Data\\plugins\\p\\plugin-2.0.0.otzplugin': 'zip',
+      'C:\\Data\\plugins\\p\\plugin-2.0.0.otzplugin': ARCHIVE_BYTES,
       'C:\\Data\\plugins\\p\\plugin-2.0.0.otzplugin.otztrust': TOKEN_A,
     });
     const store = new PluginMirrorStore(PATHS, fs);
@@ -300,7 +481,9 @@ describe('PluginMirrorStore — הקובץ נוסע עם הארכיון', () => 
   });
 
   it('syncTrustSidecars מדלג על ארכיון שאינו על הדיסק', async () => {
-    const fs = memoryFs({'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin': 'zip'});
+    const fs = memoryFs({
+      'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin': ARCHIVE_BYTES,
+    });
     const store = new PluginMirrorStore(PATHS, fs);
     await store.syncTrustSidecars(pluginWith(['3.0.0', '2.0.0']));
     assert.equal(fs.text('C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin.otztrust'),
@@ -362,16 +545,19 @@ describe('PluginMirrorSync — קובצי האמון', () => {
   it('סנכרון שבוטל עדיין לוקח את סימוני האמון מהאתר', async () => {
     const fs = memoryFs();
     await syncWith(fs, verifiedRemote(TOKEN_A));
-    // גרסה חדשה באתר, והסנכרון מבוטל לפני שהיא יורדת.
+    // גרסה חדשה באתר, והסנכרון מבוטל לפני שהיא יורדת. האסימון החדש קשור
+    // ל-4.0.0, שאינו על הדיסק — ולכן אין קובץ ליד ה-3.0.0.
     const remote = {plugins: [apiPlugin({version: '4.0.0', trust: {
-      isVerified: false, aiTorahContent: true, trustToken: TOKEN_B,
+      isVerified: false, aiTorahContent: true,
+      trustToken: tokenFor({version: '4.0.0'}),
     }})]};
     await syncWith(fs, remote, {isCancelled: () => true});
     const saved = JSON.parse(fs.text(PATHS.catalogPath)).plugins[0];
     assert.equal(saved.version, '3.0.0', 'הרשומה הקודמת נשמרת');
     assert.equal(saved.isVerified, false);
     assert.equal(saved.aiTorahContent, true);
-    assert.equal(fs.text(SIDECAR), TOKEN_B);
+    assert.equal(fs.has(SIDECAR), false);
+    assert.equal(fs.has(ARCHIVE), true);
   });
 });
 
@@ -388,7 +574,7 @@ describe('PluginsManager — הקובץ ליד הנתיב שנמסר לאוצר�
           throw new Error('אין רשת');
         },
         async download(url, destPath) {
-          await fs.writeText(destPath, 'בייטים');
+          await fs.writeText(destPath, ARCHIVE_BYTES);
           return {status: 200, size: 6,
                   contentType: 'application/octet-stream'};
         },
@@ -414,7 +600,7 @@ describe('PluginsManager — הקובץ ליד הנתיב שנמסר לאוצר�
 
   it('ההתקנה מוסרת את הארכיון שבמראה, והקובץ יושב לידו', async () => {
     // הסנכרון לא הספיק לכתוב את הקובץ — ההתקנה משלימה אותו מהקטלוג.
-    const fs = memoryFs({[ARCHIVE]: 'zip'});
+    const fs = memoryFs({[ARCHIVE]: ARCHIVE_BYTES});
     const {manager, opened} = managerWith(fs);
     const result = await manager.install(catalogPlugin({
       isVerified: true, trustMarksKnown: true, trustToken: TOKEN_A,
@@ -425,14 +611,14 @@ describe('PluginsManager — הקובץ ליד הנתיב שנמסר לאוצר�
   });
 
   it('קטלוג שהאתר אמר בו "אין אסימון" מוחק קובץ ישן', async () => {
-    const fs = memoryFs({[ARCHIVE]: 'zip', [SIDECAR]: TOKEN_A});
+    const fs = memoryFs({[ARCHIVE]: ARCHIVE_BYTES, [SIDECAR]: TOKEN_A});
     const {manager} = managerWith(fs);
     await manager.install(catalogPlugin({trustMarksKnown: true}), null);
     assert.equal(fs.has(SIDECAR), false);
   });
 
   it('קטלוג מאתר ישן אינו נוגע בקובץ קיים', async () => {
-    const fs = memoryFs({[ARCHIVE]: 'zip', [SIDECAR]: TOKEN_A});
+    const fs = memoryFs({[ARCHIVE]: ARCHIVE_BYTES, [SIDECAR]: TOKEN_A});
     const {manager} = managerWith(fs);
     await manager.install(catalogPlugin({}), null);
     assert.equal(fs.text(SIDECAR), TOKEN_A);
@@ -450,7 +636,7 @@ describe('PluginsManager — הקובץ ליד הנתיב שנמסר לאוצר�
   });
 
   it('"שמירת קובץ" כותבת את הקובץ גם ליד היעד', async () => {
-    const fs = memoryFs({[ARCHIVE]: 'zip'});
+    const fs = memoryFs({[ARCHIVE]: ARCHIVE_BYTES});
     const {manager} = managerWith(fs);
     const dest = 'E:\\usb\\תוסף.otzplugin';
     const result = await manager.saveCopy(catalogPlugin({
