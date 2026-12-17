@@ -58,6 +58,7 @@ export function comparePeek({remote, local, baseUrl, presentBuilds,
   const fresh = [];
   const updated = [];
   const missing = [];
+  const trust = [];
 
   for (const raw of remote) {
     const plugin = StorePlugin.fromApi(raw, baseUrl);
@@ -79,7 +80,11 @@ export function comparePeek({remote, local, baseUrl, presentBuilds,
 
     const have = presentBuilds.get(plugin.id) ?? new Set();
     const needsWork = targets.some((target) => needsFetch(target, known, have));
-    if (!needsWork) continue;
+    if (!needsWork) {
+      // מחשב מנותק לומד על האימות רק מהכונן — גם זה מצדיק סנכרון.
+      if (trustChanged(known, plugin)) trust.push(plugin.name);
+      continue;
+    }
 
     // **גרסה חדשה** באתר לעומת **קובץ שחסר** מהכונן. השניים נראים אחרת
     // למשתמש ולכן נספרים בנפרד: בילד שהמראה כבר מתארת (הגרסה שנרשמה
@@ -96,15 +101,25 @@ export function comparePeek({remote, local, baseUrl, presentBuilds,
     newPlugins: fresh,
     updatedPlugins: updated,
     missingPlugins: missing,
+    trustChangedPlugins: trust,
     totalOnline: remote.length,
     get newCount() { return this.newPlugins.length; },
     get updatedCount() { return this.updatedPlugins.length; },
     get missingCount() { return this.missingPlugins.length; },
     get hasUpdates() {
       return this.newPlugins.length > 0 || this.updatedPlugins.length > 0 ||
-          this.missingPlugins.length > 0;
+          this.missingPlugins.length > 0 ||
+          this.trustChangedPlugins.length > 0;
     },
   };
+}
+
+/** סימוני האמון זזו באתר, גם כשאף קובץ לא השתנה. */
+export function trustChanged(mirrored, remote) {
+  return mirrored.trustMarksKnown !== remote.trustMarksKnown ||
+      mirrored.isVerified !== remote.isVerified ||
+      mirrored.aiTorahContent !== remote.aiTorahContent ||
+      mirrored.trustToken !== remote.trustToken;
 }
 
 /** המקבילה של `PluginMirrorSync.#buildUnchanged`, בלי גישה לדיסק. */
@@ -123,6 +138,7 @@ export const EMPTY_ONLINE_STATUS = Object.freeze({
   newPlugins: [],
   updatedPlugins: [],
   missingPlugins: [],
+  trustChangedPlugins: [],
   totalOnline: 0,
   newCount: 0,
   updatedCount: 0,
