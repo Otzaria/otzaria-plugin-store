@@ -480,6 +480,20 @@ describe('PluginMirrorStore — הקובץ נוסע עם הארכיון', () => 
                  false);
   });
 
+  it('קטלוג ישן אינו מוחק קובץ אמון קיים בסנכרון המראה', async () => {
+    const fs = memoryFs({[ARCHIVE]: ARCHIVE_BYTES, [SIDECAR]: TOKEN_A});
+    const store = new PluginMirrorStore(PATHS, fs);
+    const plugin = new StorePlugin({
+      id: 'p', version: '3.0.0',
+      localFiles: new Map([['3.0.0', new PluginLocalFile({
+        relativePath: 'p/plugin-3.0.0.otzplugin', fileName: 'p.otzplugin',
+        ext: '.otzplugin', size: ARCHIVE_BYTES.length,
+      })]]),
+    });
+    await store.syncTrustSidecars(plugin);
+    assert.equal(fs.text(SIDECAR), TOKEN_A);
+  });
+
   it('syncTrustSidecars מדלג על ארכיון שאינו על הדיסק', async () => {
     const fs = memoryFs({
       'C:\\Data\\plugins\\p\\plugin-3.0.0.otzplugin': ARCHIVE_BYTES,

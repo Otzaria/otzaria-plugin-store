@@ -279,6 +279,7 @@ export class PluginMirrorStore {
    * שמתאים לו מקבל קובץ. קובץ נעול מדולג ומתיישר בסנכרון הבא.
    */
   async syncTrustSidecars(plugin) {
+    if (plugin.trustToken === null && !plugin.trustMarksKnown) return;
     for (const [version, file] of plugin.localFiles) {
       if (!await this.hasAsset(file.relativePath)) continue;
       try {
