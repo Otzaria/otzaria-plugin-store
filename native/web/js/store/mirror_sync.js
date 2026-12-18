@@ -137,8 +137,9 @@ export class PluginMirrorSync {
     const plugins = plans.map((plan) => {
       const updated = fetched.get(plan.plugin.id);
       if (updated !== undefined) return updated;
+      // סימוני האמון שייכים לתוסף ולא לבילד, ולכן נלקחים מהאתר גם כאן.
       return wasCancelled && plan.hasWork
-          ? (plan.previous ?? plan.plugin)
+          ? (plan.previous?.withTrustFrom(plan.plugin) ?? plan.plugin)
           : plan.plugin;
     });
     const syncedIds = new Set(plugins.map((plugin) => plugin.id));
@@ -168,6 +169,12 @@ export class PluginMirrorSync {
       home: structure.home,
     });
     await this.store.save(catalog);
+
+    // גם בביטול: הארכיונים שעל הדיסק כבר רשומים בקטלוג שנשמר, והאסימון
+    // משתנה באתר בלי שהארכיון משתנה.
+    for (const plugin of catalog.plugins) {
+      await this.store.syncTrustSidecars(plugin);
+    }
 
     // בילד שכבר אינו בקטלוג (גרסת היעד של אוצריא זזה) נמחק מהדיסק — אחרת
     // כל עדכון של אוצריא היה מוסיף שכבת בילדים ישנים על הכונן הנייד.

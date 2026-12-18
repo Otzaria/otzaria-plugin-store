@@ -3,6 +3,7 @@
 
 import {S} from '../strings.js';
 import {InstallStatus} from '../store/models.js';
+import {StoreSection} from '../store/plugin_trust.js';
 import {Page, Status, StatusFilter} from '../controller.js';
 import {formatBytes} from '../util/bytes.js';
 import {formatHebrewDate} from '../util/hebrew_date.js';
@@ -24,6 +25,9 @@ import {
   statusChip,
   tagPill,
   thumbnail,
+  trustDot,
+  trustLegend,
+  trustMarkLabel,
 } from './components.js';
 import {
   showScreenshots,
@@ -40,6 +44,9 @@ const FEATURED_PREVIEW_COUNT = 6;
 
 /** מספר התגיות הנפוצות לצד הבורר המלא, כמו באתר. */
 const COLLAPSED_TAG_COUNT = 8;
+
+const SECTION_PANEL_ID = 'store-section-panel';
+const sectionTabId = (section) => `section-tab-${section}`;
 
 /**
  * מצב תצוגה שאינו שייך לבקר — הוא מקומי למסך ומתאפס בניווט, בדיוק כמו
@@ -105,6 +112,10 @@ export function renderStore(host, controller, {readOnly = false} = {}) {
   const showSidebar = hasNav && wide;
 
   const detail = controller.openPlugin_;
+  const showSections = detail === null && controller.hasTrustMarks &&
+      controller.errorMessage === null &&
+      controller.status !== Status.loading &&
+      controller.allPlugins.length > 0;
 
   const layout = h('div.store');
   if (detail !== null) {
@@ -112,8 +123,13 @@ export function renderStore(host, controller, {readOnly = false} = {}) {
   } else {
     layout.append(syncHeader(controller, {readOnly}));
   }
+  if (showSections) layout.append(sectionTabs(controller));
 
-  const scroll = h('div.store__scroll');
+  const scroll = h('div.store__scroll', showSections ? {
+    id: SECTION_PANEL_ID,
+    role: 'tabpanel',
+    'aria-labelledby': sectionTabId(controller.section),
+  } : null);
   const columns = h('div.store__columns');
   if (detail === null && showSidebar) columns.append(sidebar(controller));
   columns.append(scroll);
@@ -139,12 +155,15 @@ export function renderStore(host, controller, {readOnly = false} = {}) {
           children: [h('span.spinner'),
                      h('span', {text: S.plugins.loadingCatalog})],
         })));
-  } else if (controller.plugins.length === 0) {
+  } else if (controller.allPlugins.length === 0) {
     // מראה מלאה שאף תוסף בה אינו רץ כאן אינה "מעולם לא סונכרן" — הסנכרון
     // דווקא הצליח, וההסבר היחיד שעוזר הוא שאוצריא כאן אינה מתאימה.
     scroll.append(h('div.store__pad', controller.hiddenCount > 0
         ? hiddenOnlyState(controller)
         : neverSyncedState(controller, readOnly)));
+  } else if (controller.plugins.length === 0) {
+    scroll.append(sectionIntro(controller),
+                  h('div.store__pad', emptySectionState(controller)));
   } else {
     switch (controller.view) {
       case Page.home: scroll.append(...homeSections(controller)); break;
@@ -160,6 +179,7 @@ export function renderStore(host, controller, {readOnly = false} = {}) {
     // משובץ בקטגוריה, ולא רק ברשימה המלאה.
     const hidden = hiddenNote(controller);
     if (hidden !== null) scroll.append(hidden);
+    if (showSections) scroll.prepend(sectionIntro(controller));
   }
 
   replace(host, layout);
@@ -186,6 +206,13 @@ function syncHeader(controller, {readOnly}) {
     }),
   }, icon('arrow-download', 14),
      h('span', {text: t.updatesAvailableChip(updates.length)}));
+
+  // "עדכון הכל" חל על הלשונית הפתוחה בלבד — מה שממתין בשנייה נאמר כאן.
+  const otherUpdates = controller.otherSectionUpdatableCount;
+  const otherUpdatesChip = otherUpdates === 0 ? null : h('button.pill', {
+    type: 'button',
+    onclick: () => controller.setSection(controller.otherSection),
+  }, h('span', {text: S.trust.otherSectionUpdates(otherUpdates)}));
 
   return h('div.toolbar',
       h('div.toolbar__main',
@@ -214,6 +241,7 @@ function syncHeader(controller, {readOnly}) {
         })),
       h('div.toolbar__side',
         updatesChip,
+        otherUpdatesChip,
         hideInstalledToggle(controller)));
 }
 
@@ -238,7 +266,7 @@ function hideInstalledToggle(controller) {
 }
 
 async function runSync(controller) {
-  const before = controller.plugins.length;
+  const before = controller.allPlugins.length;
   await controller.sync();
   const outcome = controller.lastSyncOutcome;
   if (controller.status === Status.error) {
@@ -255,8 +283,97 @@ async function runSync(controller) {
         controller.syncWarnings.length), 'error');
   } else {
     showSuccess(S.plugins.syncDoneSnack(
-        outcome.fetched, controller.plugins.length || before));
+        outcome.fetched, controller.allPlugins.length || before));
   }
+}
+
+// ── "תוספים" ו"הרחבות" ───────────────────────────────────────
+
+/**
+ * הלשוניות. מחוץ לאזור הגלילה כדי שיישארו גלויות. בעברית הראשונה ימנית,
+ * ולכן חץ שמאלה מתקדם וחץ ימינה חוזר.
+ */
+function sectionTabs(controller) {
+  const t = S.trust;
+  const order = [StoreSection.verified, StoreSection.independent];
+  const titles = {
+    [StoreSection.verified]: t.sectionVerifiedTitle,
+    [StoreSection.independent]: t.sectionIndependentTitle,
+  };
+  const select = (section) => {
+    // המיקוד עובר לפני הרינדור, כדי ש-`captureFocus` ישחזר את הלשונית החדשה.
+    document.getElementById(sectionTabId(section))?.focus();
+    controller.setSection(section);
+  };
+  const onKeyDown = (event) => {
+    const index = order.indexOf(controller.section);
+    const step = {ArrowLeft: 1, ArrowRight: -1}[event.key];
+    let next = null;
+    if (step !== undefined) {
+      next = order[(index + step + order.length) % order.length];
+    } else if (event.key === 'Home') {
+      next = order[0];
+    } else if (event.key === 'End') {
+      next = order[order.length - 1];
+    }
+    if (next === null) return;
+    event.preventDefault();
+    select(next);
+  };
+  return h('div.section-tabs',
+      h('div.segmented', {role: 'tablist', 'aria-label': t.sectionsLabel},
+        order.map((section) => {
+          const selected = controller.section === section;
+          return h('button.segmented__tab', {
+            type: 'button',
+            role: 'tab',
+            id: sectionTabId(section),
+            class: selected ? 'segmented__tab--active' : null,
+            'aria-selected': String(selected),
+            'aria-controls': SECTION_PANEL_ID,
+            tabindex: selected ? '0' : '-1',
+            dataset: {focusKey: sectionTabId(section)},
+            onclick: () => select(section),
+            onkeydown: onKeyDown,
+          }, titles[section]);
+        })));
+}
+
+/**
+ * ראש הלשונית: תקציר ל"תוספים", ההודעה הקבועה ל"הרחבות", ומקרא לנקודות שברשימה.
+ */
+function sectionIntro(controller) {
+  const t = S.trust;
+  const verified = controller.section === StoreSection.verified;
+  return h('div.store__pad.section-intro',
+      verified
+          ? h('p.section-intro__subtitle', {text: t.sectionVerifiedSubtitle})
+          : appCard({
+              className: 'section-notice',
+              children: [icon('info', 20),
+                         h('p.section-notice__text', {
+                           role: 'note',
+                           text: t.independentPluginsNotice,
+                         })],
+            }),
+      trustLegend(controller.trustMarksInView));
+}
+
+function otherSectionButton(controller) {
+  return actionButton({
+    text: S.trust.showInOtherSectionButton,
+    variant: 'neutral',
+    onPressed: () => controller.setSection(controller.otherSection),
+  });
+}
+
+/** הלשונית הפתוחה ריקה, אבל בשנייה יש תוספים. */
+function emptySectionState(controller) {
+  return emptyState({
+    title: S.trust.sectionEmptyTitle,
+    body: null,
+    action: otherSectionButton(controller),
+  });
 }
 
 // ── ניווט הקטגוריות ──────────────────────────────────────────────────────────
@@ -592,7 +709,7 @@ function categorySections(controller) {
     const hiddenByToggle = controller.hideInstalled &&
         category.pluginIds.some((id) => {
           const plugin = controller.byId(id);
-          return plugin !== null &&
+          return plugin !== null && controller.isInActiveSection(plugin) &&
               controller.statusOf(plugin) === InstallStatus.upToDate;
         });
     sections.push(h('div.store__pad', hiddenByToggle
@@ -686,6 +803,15 @@ function noResultsState(controller) {
               controller.statusOf(p) === InstallStatus.upToDate);
   if (hiddenByToggle) return allInstalledState(controller);
 
+  const elsewhere = controller.otherSectionMatchCount();
+  if (elsewhere > 0) {
+    return emptyState({
+      title: t.noResultsTitle,
+      body: S.trust.otherSectionMatches(elsewhere),
+      action: otherSectionButton(controller),
+    });
+  }
+
   return emptyState({
     title: t.noResultsTitle,
     body: t.noResultsBody,
@@ -719,7 +845,9 @@ function storeCard(controller, plugin) {
       h('div.plugin-card__heading',
         thumbnail({relativePath: plugin.imagePath, aspect: '1'}),
         h('div.plugin-card__identity',
-          h('h3.plugin-card__name', {text: plugin.name, dir: 'auto'}),
+          h('h3.plugin-card__name',
+            trustDot(controller.trustMarkOf(plugin)),
+            h('span', {text: plugin.name, dir: 'auto'})),
           h('div.plugin-card__meta',
             plugin.ratingCount > 0 ? h('span.plugin-card__rating',
               icon('star-filled-16', 14), h('span', {text:
@@ -819,7 +947,10 @@ function heroPanel(controller, plugin) {
   return h('div.detail-hero',
     h('div.detail-hero__text',
       h('div.detail-hero__identity', thumbnail({relativePath: plugin.imagePath, aspect: '1'}),
-        h('div', h('h1.detail-hero__name', {text: plugin.name, dir: 'auto'}),
+        h('div', h('h1.detail-hero__name',
+          trustDot(controller.trustMarkOf(plugin), {decorative: true}),
+          h('span', {text: plugin.name, dir: 'auto'})),
+          trustNote(controller.trustMarkOf(plugin)),
           h('div.badge-row', pluginBadge({label: pluginStatusLabel(target?.status ?? plugin.status), emphasized: true}),
             installChip({status: controller.statusOf(plugin), installedVersion: controller.installedVersionOf(plugin)})))),
       h('p.detail-hero__desc', {text: plugin.shortDescription}),
@@ -830,6 +961,14 @@ function heroPanel(controller, plugin) {
           iconName: 'install-desktop', loading: busy, onPressed: target === null ? null : () => void install(controller, plugin)}),
         !plugin.homepage ? null : actionButton({text: t.sourcePageButton, variant: 'ghost',
           iconName: 'open', onPressed: () => void openHomepage(controller, plugin)}))), preview);
+}
+
+/** ההסבר במילים לנקודה שבדף התוסף, או `null` כשאין נקודה. */
+function trustNote(mark) {
+  const label = trustMarkLabel(mark);
+  if (label === null) return null;
+  return h('p.trust-note', trustDot(mark, {decorative: true}),
+           h('span', {text: label}));
 }
 
 function infoPanel(controller, plugin) {

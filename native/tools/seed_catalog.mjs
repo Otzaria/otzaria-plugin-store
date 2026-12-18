@@ -151,6 +151,8 @@ console.log(`קריאה חזרה: ${reread.plugins.length} תוספים, ` +
 console.log(`נבחרים: ${reread.plugins.filter((p) => p.isFeatured).length}`);
 console.log(`עם דירוג: ${reread.plugins.filter((p) => p.ratingCount > 0).length}`);
 console.log(`עם תגיות: ${reread.plugins.filter((p) => p.tags.length > 0).length}`);
+console.log(`מאומתים: ${reread.plugins.filter((p) => p.isVerified).length} ` +
+            `(עם אסימון: ${reread.plugins.filter((p) => p.trustToken).length})`);
 const withVersions = reread.plugins.filter((p) => p.versions.length > 1);
 console.log(`עם יותר מבילד אחד: ${withVersions.length}`);
 if (reread.plugins.length !== plugins.length) {

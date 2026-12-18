@@ -7,6 +7,7 @@
 import {assetUrl, h, icon} from './dom.js';
 import {S} from '../strings.js';
 import {InstallStatus} from '../store/models.js';
+import {TrustMark} from '../store/plugin_trust.js';
 
 // ── כרטיס ────────────────────────────────────────────────────────────────────
 
@@ -272,10 +273,43 @@ export function emptyState({title, body, action = null}) {
     className: 'empty-state',
     children: [
       h('h2.empty-state__title', {text: title}),
-      h('p.empty-state__body', {text: body}),
+      body ? h('p.empty-state__body', {text: body}) : null,
       action,
     ],
   });
+}
+
+// ── סימוני האמון ─────────────────────────────────────────────────────────────
+
+/** התווית של נקודה, או `null` כשאין נקודה. */
+export function trustMarkLabel(mark) {
+  switch (mark) {
+    case TrustMark.verified: return S.trust.verifiedLabel;
+    case TrustMark.aiTorahContent: return S.trust.aiTorahLabel;
+    default: return null;
+  }
+}
+
+/**
+ * הנקודה הירוקה או האדומה שליד שם התוסף. [decorative] — כשהתווית כבר
+ * כתובה לצדה (מקרא, דף התוסף), והקורא לא צריך לשמוע אותה פעמיים.
+ */
+export function trustDot(mark, {decorative = false} = {}) {
+  const label = trustMarkLabel(mark);
+  if (label === null) return null;
+  const kind = mark === TrustMark.verified ? 'verified' : 'ai';
+  return h(`span.trust-dot.trust-dot--${kind}`, decorative
+      ? {'aria-hidden': 'true'}
+      : {role: 'img', title: label, 'aria-label': label});
+}
+
+/** מקרא לנקודות שמופיעות ברשימה, או `null` כשאין אף אחת. */
+export function trustLegend(marks) {
+  if (marks.length === 0) return null;
+  return h('ul.trust-legend', {'aria-label': S.trust.legendLabel},
+      marks.map((mark) => h('li.trust-legend__item',
+          trustDot(mark, {decorative: true}),
+          h('span', {text: trustMarkLabel(mark)}))));
 }
 
 /** תווית סטטוס התוסף כפי שהאתר מדווח אותו. */

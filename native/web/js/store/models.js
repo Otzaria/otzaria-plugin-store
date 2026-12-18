@@ -11,6 +11,7 @@ import {
   resolveTargets,
 } from './compatibility.js';
 import {absoluteUrl} from './net_headers.js';
+import {normalizeTrustToken} from './plugin_trust.js';
 import {comparePluginVersions} from '../util/version.js';
 
 // ── מצב התוסף מול ההתקנה בפועל ───────────────────────────────────────────────
@@ -271,6 +272,15 @@ export class StorePlugin {
      * (`installed/<manifestId>/`).
      */
     this.manifestId = fields.manifestId ?? null;
+
+    /** צוות אוצריא בדק ואישר. נקבע באתר בלבד, לעולם לא מהמניפסט. */
+    this.isVerified = fields.isVerified ?? false;
+    /** המפתח הצהיר שהתוכן התורני נכתב בעזרת בינה מלאכותית. */
+    this.aiTorahContent = fields.aiTorahContent ?? false;
+    /** האתר שלח `isVerified` בוליאני. `false` = אתר או מראה ישנים. */
+    this.trustMarksKnown = fields.trustMarksKnown ?? false;
+    /** האסימון החתום, שנכתב ל-`<archive>.otztrust` ליד כל ארכיון. */
+    this.trustToken = fields.trustToken ?? null;
   }
 
   /**
@@ -416,6 +426,14 @@ export class StorePlugin {
     return new StorePlugin({...this, ...changes});
   }
 
+  /**
+   * אותה רשומה עם סימוני האמון של [source]. הם שייכים לתוסף ולא לבילד,
+   * ולכן נלקחים מהאתר גם כשסנכרון שבוטל שומר את הרשומה הקודמת.
+   */
+  withTrustFrom(source) {
+    return this.copyWith(trustFields(source));
+  }
+
   /** בונה רשומה מתשובת `/api/plugins`. */
   static fromApi(json, baseUrl) {
     return new StorePlugin({
@@ -447,6 +465,7 @@ export class StorePlugin {
       remoteImageUrl: str(json.image),
       remoteScreenshotUrls: strList(json.screenshots).filter((u) => u),
       localFiles: new Map(),
+      ...readTrust(json),
     });
   }
 
@@ -486,6 +505,11 @@ export class StorePlugin {
       versions: this.versions.map((entry) => entry.toJSON()),
       localFiles,
       manifestId: this.manifestId,
+      // מראה מאתר ישן נשארת בלי השדות, כדי שתיקרא שוב כ"לא ידוע".
+      ...(this.trustMarksKnown
+          ? {isVerified: this.isVerified, aiTorahContent: this.aiTorahContent}
+          : {}),
+      ...(this.trustToken === null ? {} : {trustToken: this.trustToken}),
     };
   }
 
@@ -524,9 +548,27 @@ export class StorePlugin {
       versions: sortedDescending(versionsFrom(json.versions, '')),
       localFiles: readLocalFiles(json, version),
       manifestId: nonEmptyStr(json.manifestId),
+      ...readTrust(json),
     });
   }
 }
+
+/** אותה קריאה לתשובת האתר ולקטלוג השמור: השמות זהים. */
+function readTrust(json) {
+  return {
+    isVerified: json.isVerified === true,
+    aiTorahContent: json.aiTorahContent === true,
+    trustMarksKnown: typeof json.isVerified === 'boolean',
+    trustToken: normalizeTrustToken(json.trustToken),
+  };
+}
+
+const trustFields = (plugin) => ({
+  isVerified: plugin.isVerified,
+  aiTorahContent: plugin.aiTorahContent,
+  trustMarksKnown: plugin.trustMarksKnown,
+  trustToken: plugin.trustToken,
+});
 
 /**
  * קורא את מפת הקבצים, **וגם** קטלוג ישן שכתב `localFile` יחיד.

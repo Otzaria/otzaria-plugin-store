@@ -7,6 +7,13 @@
 import {S} from './strings.js';
 import {InstallStatus, PluginStoreHome} from './store/models.js';
 import {EMPTY_ONLINE_STATUS} from './store/online_peek.js';
+import {
+  StoreSection,
+  TrustMark,
+  hasTrustMarks,
+  sectionOf,
+  trustMarkOf,
+} from './store/plugin_trust.js';
 import {SyncPhase} from './store/mirror_sync.js';
 
 export const Status = Object.freeze({
@@ -93,6 +100,12 @@ export class StoreController {
      * המקורית: המשתמש בא לעדכן, לא לגלול על מה שכבר מותקן.
      */
     this.hideInstalled = true;
+
+    /**
+     * הלשונית הפתוחה. "תוספים" היא ברירת המחדל, כמו באתר. חלה רק
+     * כשהקטלוג נושא סימוני אמון — ראו `hasTrustMarks`.
+     */
+    this.section = StoreSection.verified;
 
     // ── בדיקה קלה ברשת ─────────────────────────────────────────────────────
     this.onlineStatus = null;
@@ -449,7 +462,7 @@ export class StoreController {
   // ── פעולות על תוסף בודד ──────────────────────────────────────────────────
 
   byId(id) {
-    return this.#pluginsById.get(id) ?? null;
+    return this.#allById.get(id) ?? null;
   }
 
   statusOf(plugin) {
@@ -535,6 +548,29 @@ export class StoreController {
   setTagFilter(value) {
     if (this.tagFilter === value) return;
     this.tagFilter = value;
+    this.#invalidateDerived();
+    this.#notify();
+  }
+
+  /**
+   * עובר ללשונית אחרת. קטגוריה או תגית שאין להן תוספים בלשונית החדשה
+   * מתאפסות, כדי שהמעבר לא ינחת על רשימה ריקה בלי הסבר.
+   */
+  setSection(value) {
+    if (this.section === value) return;
+    this.section = value;
+    this.#invalidateDerived();
+    if (this.tagFilter !== null &&
+        !this.plugins.some((p) => p.tags.includes(this.tagFilter))) {
+      this.tagFilter = null;
+    }
+    const category = this.openCategory;
+    if (this.view === Page.category && category !== null &&
+        !category.pluginIds.some((id) => this.#pluginsById.has(id))) {
+      this.openCategorySlug = null;
+      this.view = Page.home;
+    }
+    this.#settleView();
     this.#invalidateDerived();
     this.#notify();
   }
@@ -630,9 +666,54 @@ export class StoreController {
    * גרסה מקומית שאינה ידועה (הזיהוי טרם הסתיים, או שאוצריא לא נמצאה)
    * אינה מסתירה דבר — ראו `isCompatibleWithApp`.
    */
-  get plugins() {
-    return this.#memo('plugins', () => this.#catalogPlugins.filter(
+  get allPlugins() {
+    return this.#memo('all', () => this.#catalogPlugins.filter(
         (plugin) => plugin.runsOn(this.appVersion, this.targetAppVersions)));
+  }
+
+  /**
+   * התוספים שבלשונית הפתוחה, מתוך [allPlugins]. זה מה שכל מסכי הרשימה
+   * מציגים. בלי סימוני אמון (אתר או מראה ישנים) — כולם, כמו קודם.
+   */
+  get plugins() {
+    return this.#memo('plugins', () => !this.hasTrustMarks
+        ? this.allPlugins
+        : this.allPlugins.filter((p) => sectionOf(p) === this.section));
+  }
+
+  /** הקטלוג נושא סימוני אמון: מציגים לשוניות ונקודות. */
+  get hasTrustMarks() {
+    return this.#memo('hasTrust', () => hasTrustMarks(this.#catalogPlugins));
+  }
+
+  /** הנקודה שליד התוסף, או `none` כשהקטלוג אינו נושא סימונים. */
+  trustMarkOf(plugin) {
+    return this.hasTrustMarks ? trustMarkOf(plugin) : TrustMark.none;
+  }
+
+  isInActiveSection(plugin) {
+    return !this.hasTrustMarks || sectionOf(plugin) === this.section;
+  }
+
+  get otherSection() {
+    return this.section === StoreSection.verified
+        ? StoreSection.independent : StoreSection.verified;
+  }
+
+  /** סוגי הנקודות שמופיעים בלשונית הפתוחה — רק הם נכנסים למקרא. */
+  get trustMarksInView() {
+    return this.#memo('marks', () => {
+      const marks = new Set(this.plugins.map((p) => this.trustMarkOf(p)));
+      return [TrustMark.verified, TrustMark.aiTorahContent]
+          .filter((mark) => marks.has(mark));
+    });
+  }
+
+  /** תוספי הלשונית השנייה שתואמים לחיפוש — ל"מעבר ללשונית השנייה". */
+  otherSectionMatchCount(query = this.search) {
+    if (!this.hasTrustMarks) return 0;
+    return this.allPlugins.filter((p) => sectionOf(p) === this.otherSection &&
+        p.matchesQuery(query) && this.#passesInstalledFilter(p)).length;
   }
 
   /**
@@ -641,7 +722,7 @@ export class StoreController {
    * בדיוק השאלה שמגיעה מהמשתמשים.
    */
   get hiddenCount() {
-    return this.#catalogPlugins.length - this.plugins.length;
+    return this.#catalogPlugins.length - this.allPlugins.length;
   }
 
   /**
@@ -676,6 +757,21 @@ export class StoreController {
     });
   }
 
+  /** כל התוספים, בלי קשר ללשונית — דף פרטים נפתח גם מהלשונית השנייה. */
+  get #allById() {
+    return this.#memo('allById', () => {
+      const map = new Map();
+      for (const plugin of this.allPlugins) map.set(plugin.id, plugin);
+      return map;
+    });
+  }
+
+  /** מזהי הקטלוג שבלשונית הפתוחה, בלי קשר לתאימות. */
+  get #sectionIds() {
+    return this.#memo('sectionIds', () => new Set(this.#catalogPlugins
+        .filter((p) => this.isInActiveSection(p)).map((p) => p.id)));
+  }
+
   /**
    * התוספים הנבחרים, בסדר האצירה של האתר — `/api/plugins` מחזיר אותם
    * ראשונים, ולכן סדר הקטלוג הוא סדר האצירה.
@@ -702,7 +798,8 @@ export class StoreController {
   get hasCuratedHome() {
     return this.#memo('hasCuratedHome', () =>
         this.plugins.some((p) => p.isFeatured) ||
-        this.categories.some((c) => c.showOnHome && c.pluginIds.length > 0));
+        this.categories.some((c) => c.showOnHome &&
+            c.pluginIds.some((id) => this.#sectionIds.has(id))));
   }
 
   get openCategory() {
@@ -764,6 +861,13 @@ export class StoreController {
   get updatablePlugins() {
     return this.#memo('updatable', () => this.plugins.filter(
         (p) => this.statusOf(p) === InstallStatus.updateAvailable));
+  }
+
+  /** עדכונים בלשונית השנייה — "עדכון הכל" חל רק על הפתוחה. */
+  get otherSectionUpdatableCount() {
+    if (!this.hasTrustMarks) return 0;
+    return this.allPlugins.filter((p) => sectionOf(p) === this.otherSection &&
+        this.statusOf(p) === InstallStatus.updateAvailable).length;
   }
 
   get installedCount() {
