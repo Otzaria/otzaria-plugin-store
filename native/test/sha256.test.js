@@ -54,6 +54,18 @@ describe('sha256OfFile', () => {
     assert.equal(fs.reads, 4, 'שלושה קטעים ועוד קריאה ריקה בסוף');
   });
 
+  it('ברירת המחדל מגבילה עבודת CPU בכל קריאת גשר', async () => {
+    const bytes = randomBytes(1024 * 1024);
+    const fs = fsWith(bytes);
+    const read = fs.readBase64;
+    fs.readBase64 = function(path, offset, length) {
+      assert.ok(length <= 256 * 1024, 'הגיבוב רץ ב-thread של הממשק');
+      return read.call(this, path, offset, length);
+    };
+    assert.equal(await sha256OfFile(fs, 'x'), reference(bytes));
+    assert.ok(fs.reads > 1);
+  });
+
   it('קובץ ריק', async () => {
     assert.equal(await sha256OfFile(fsWith(Buffer.alloc(0)), 'x'),
                  reference(Buffer.alloc(0)));

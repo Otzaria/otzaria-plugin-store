@@ -82,7 +82,7 @@ export class Sha256 {
   }
 }
 
-const READ_CHUNK_BYTES = 2 * 1024 * 1024;
+const READ_CHUNK_BYTES = 256 * 1024;
 
 function bytesFromBase64(base64) {
   const binary = atob(base64);
