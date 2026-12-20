@@ -322,7 +322,7 @@ export const S = Object.freeze({
   trust: Object.freeze({
     sectionsLabel: 'סוג התוספים',
     sectionVerifiedTitle: 'תוספים',
-    sectionVerifiedSubtitle: 'תוספים שצוות אוצריא בדק ואישר.',
+    sectionVerifiedSubtitle: 'תוספים אלה פותחו על ידי מפתחים עצמאיים ללא קשר לאוצריא, אבל עברו בדיקה ואישור על ידי צוות אוצריא.',
     sectionIndependentTitle: 'הרחבות',
     independentPluginsNotice:
         'הרחבות אלה אינן חלק מאוצריא: הן פותחו בידי מפתחים עצמאיים, ' +

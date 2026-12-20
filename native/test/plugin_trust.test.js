@@ -791,7 +791,7 @@ describe('הנוסח שהוחלט בפורום', () => {
   it('זהה מילה במילה לאתר ולאוצריא', () => {
     assert.equal(S.trust.sectionVerifiedTitle, 'תוספים');
     assert.equal(S.trust.sectionVerifiedSubtitle,
-                 'תוספים שצוות אוצריא בדק ואישר.');
+                 'תוספים אלה פותחו על ידי מפתחים עצמאיים ללא קשר לאוצריא, אבל עברו בדיקה ואישור על ידי צוות אוצריא.');
     assert.equal(S.trust.sectionIndependentTitle, 'הרחבות');
     assert.equal(S.trust.independentPluginsNotice,
         'הרחבות אלה אינן חלק מאוצריא: הן פותחו בידי מפתחים עצמאיים, ' +
