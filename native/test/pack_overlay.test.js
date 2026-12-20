@@ -75,7 +75,10 @@ function unpack(bundle) {
   return parsed;
 }
 
-/** תיקיית Data קטנה אך מייצגת: תת-תיקייה, שם עברי, ובינארי. */
+/**
+ * תיקיית Data קטנה אך מייצגת: תת-תיקייה, שם עברי, בינארי, וקובץ האמון
+ * שליד הארכיון — אוצריא במחשב המנותק לומדת ממנו מה אומת.
+ */
 async function makeData(dir, {plugin = 'תוכן התוסף הראשון'} = {}) {
   await mkdir(join(dir, 'plugins', 'com.example.תוסף'), {recursive: true});
   await mkdir(join(dir, 'images'), {recursive: true});
@@ -83,6 +86,8 @@ async function makeData(dir, {plugin = 'תוכן התוסף הראשון'} = {})
                   JSON.stringify({name: 'קטלוג', plugins: 1}));
   await writeFile(join(dir, 'plugins', 'com.example.תוסף', 'plugin-1.0.otzplugin'),
                   plugin, 'utf8');
+  await writeFile(join(dir, 'plugins', 'com.example.תוסף',
+                       'plugin-1.0.otzplugin.otztrust'), 'eyJ2IjoxfQ.c2ln', 'utf8');
   await writeFile(join(dir, 'images', 'icon.webp'), Buffer.alloc(300, 0xab));
   return dir;
 }
@@ -142,8 +147,11 @@ describe('pack_overlay — הלוך-חזור מול הפורמט', () => {
       'plugins/com.example.תוסף/plugin-1.0.otzplugin':
           await readFile(at('Data', 'plugins', 'com.example.תוסף',
                             'plugin-1.0.otzplugin')),
+      'plugins/com.example.תוסף/plugin-1.0.otzplugin.otztrust':
+          await readFile(at('Data', 'plugins', 'com.example.תוסף',
+                            'plugin-1.0.otzplugin.otztrust')),
     };
-    assert.equal(parsed.files.length, 3);
+    assert.equal(parsed.files.length, 4);
     for (const file of parsed.files) {
       assert.ok(file.path in expected, `קובץ לא צפוי: ${file.path}`);
       assert.equal(file.size, expected[file.path].length, file.path);

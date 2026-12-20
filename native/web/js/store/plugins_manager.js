@@ -11,6 +11,7 @@ import {PluginLocalFile} from './models.js';
 import {PluginMirrorSync} from './mirror_sync.js';
 import {PluginMirrorStore} from './mirror_store.js';
 import {PluginOnlinePeek} from './online_peek.js';
+import {syncTrustSidecar} from './plugin_trust.js';
 import {PluginStoreClient, describeError} from './store_client.js';
 import {readPluginManifestId} from './manifest_reader.js';
 
@@ -122,6 +123,7 @@ export class PluginsManager {
     }
     try {
       await this.fs.copy(this.store.absolutePath(local.relativePath), destPath);
+      await this.#syncTrustSidecarQuietly(plugin, destPath, target.version);
       return ok();
     } catch (error) {
       return failure(S.domain.saveFailed(describeError(error)));
@@ -158,7 +160,27 @@ export class PluginsManager {
       return failure(S.domain.badPluginExtension);
     }
 
+    // אוצריא קוראת את `<path>.otztrust` שליד הנתיב שנמסר לה. הקטלוג הוא
+    // המקור הקובע, ולכן הקובץ מיושר אליו גם אם הסנכרון לא הספיק.
+    await this.#syncTrustSidecarQuietly(plugin, pluginFilePath,
+                                        target.version);
     return await this.#openProtocolUrl(installLocalUrl(pluginFilePath));
+  }
+
+  /**
+   * כותב (או מוחק) את ה-`.otztrust` שליד [archivePath], ארכיון [version],
+   * לפי הקטלוג — ורק כשהאסימון קשור בדיוק לארכיון הזה. כשל אינו מפיל את
+   * הפעולה: בלי האסימון התוסף רק ייראה לא מאומת באוצריא. קטלוג מאתר ישן
+   * אינו יודע דבר על האמון, ולכן אינו נוגע בקובץ קיים.
+   */
+  async #syncTrustSidecarQuietly(plugin, archivePath, version) {
+    if (plugin.trustToken === null && !plugin.trustMarksKnown) return;
+    try {
+      await syncTrustSidecar(this.fs, archivePath, plugin.trustToken,
+                             {version});
+    } catch {
+      // כונן מוגן מפני כתיבה, או קובץ נעול.
+    }
   }
 
   /**
@@ -209,6 +231,7 @@ export class PluginsManager {
       const manifestId = plugin.manifestId ??
           await readPluginManifestId(asset.path, this.io);
       const updated = plugin.copyWith({localFiles, manifestId});
+      await this.#syncTrustSidecarQuietly(updated, asset.path, target.version);
 
       // ⚠️ **רק `plugins` משתנה כאן, וכל השאר חייב לנסוע איתו.** הורדה של
       // קובץ בודד אינה עילה לגעת במבנה החנות או בגרסאות היעד של המראה,

@@ -18,6 +18,7 @@
 // כשהיא נפתחת מאות כונן אחרת.
 
 import {PluginCatalog} from './models.js';
+import {syncTrustSidecar, trustSidecarPath} from './plugin_trust.js';
 
 // ── בטיחות נתיבים ────────────────────────────────────────────────────────────
 // שני כללים, ושניהם נשענים על `DOT_SEGMENT`:
@@ -236,15 +237,20 @@ export class PluginMirrorStore {
     if (!await this.fs.dirExists(dir)) return 0;
 
     const keep = new Set();
-    const remember = (relativePath) => {
+    const remember = (relativePath, {withSidecar = false} = {}) => {
       if (!relativePath) return;
       try {
-        keep.add(this.absolutePath(relativePath).toLowerCase());
+        const path = this.absolutePath(relativePath);
+        keep.add(path.toLowerCase());
+        // ה-`.otztrust` נוסע עם הארכיון שלו ונמחק רק איתו.
+        if (withSidecar) keep.add(trustSidecarPath(path).toLowerCase());
       } catch {
         // נתיב פגום בקטלוג אינו מגן על קובץ, אבל גם אינו מפיל ניקוי.
       }
     };
-    for (const file of plugin.localFiles.values()) remember(file.relativePath);
+    for (const file of plugin.localFiles.values()) {
+      remember(file.relativePath, {withSidecar: true});
+    }
     remember(plugin.imagePath);
     for (const path of plugin.screenshotPaths) remember(path);
 
@@ -265,6 +271,24 @@ export class PluginMirrorStore {
 
     if (removed > 0) await this.#removeIfEmpty(dir);
     return removed;
+  }
+
+  /**
+   * מיישר את ה-`.otztrust` שליד כל ארכיון שבמראה לאסימון שבקטלוג: כותב,
+   * מעדכן או מוחק. האסימון קשור לגרסה ולבתים של ארכיון אחד, ולכן רק הארכיון
+   * שמתאים לו מקבל קובץ. קובץ נעול מדולג ומתיישר בסנכרון הבא.
+   */
+  async syncTrustSidecars(plugin) {
+    if (plugin.trustToken === null && !plugin.trustMarksKnown) return;
+    for (const [version, file] of plugin.localFiles) {
+      if (!await this.hasAsset(file.relativePath)) continue;
+      try {
+        await syncTrustSidecar(this.fs, this.absolutePath(file.relativePath),
+                               plugin.trustToken, {version});
+      } catch {
+        continue;
+      }
+    }
   }
 
   /**
