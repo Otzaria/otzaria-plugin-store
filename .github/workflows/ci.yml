@@ -139,6 +139,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: otzaria_plugin_store-windows
+          overwrite: true
           path: native/build/*.exe
           if-no-files-found: error
 
